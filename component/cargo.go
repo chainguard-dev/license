@@ -112,10 +112,11 @@ type cargoPackage struct{ name, version, source string }
 func (l cargoLock) metadataChecksums() map[cargoPackage]string {
 	out := make(map[cargoPackage]string, len(l.Metadata))
 	for key, checksum := range l.Metadata {
-		if !strings.HasPrefix(key, "checksum ") {
+		rest, ok := strings.CutPrefix(key, "checksum ")
+		if !ok {
 			continue
 		}
-		fields := strings.Fields(strings.TrimPrefix(key, "checksum "))
+		fields := strings.Fields(rest)
 		if len(fields) < 3 {
 			continue
 		}
