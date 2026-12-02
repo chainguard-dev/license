@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/chainguard-dev/clog"
@@ -65,6 +66,13 @@ type Checkout struct {
 	AuthHosts []string
 	// Run observes the git operation, defaulting to just performing it.
 	Run Runner
+	// Command builds the git command, defaulting to exec.CommandContext. A
+	// caller whose environment runs git with its own process handling, such
+	// as stopping git's whole process group when ctx ends, supplies its
+	// constructor so a license checkout gets the same. It is handed only the
+	// program and its arguments: the environment, which carries the
+	// credential, is set on the returned command afterwards.
+	Command func(ctx context.Context, name string, arg ...string) *exec.Cmd
 }
 
 // DefaultAuthHosts returns the hosts a credential may be offered to when a
@@ -165,7 +173,7 @@ func clone(ctx context.Context, req Checkout) (string, func(), error) {
 	// as a flag, the ref is the value of --branch and so cannot be read as one
 	// either, and there is no shell, so nothing here is word-split or expanded.
 	args := cloneArgs(req, dir)
-	cmd := exec.CommandContext(ctx, args[0], args[1:]...) //nolint:gosec // see above: validated URL, no shell, options terminated
+	cmd := commandFor(req)(ctx, args[0], args[1:]...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	cmd.Env = cloneEnv(ctx, req)
@@ -179,6 +187,28 @@ func clone(ctx context.Context, req Checkout) (string, func(), error) {
 		return "", nil, cloneError(err, stderr.String())
 	}
 	return dir, cleanup, nil
+}
+
+// defaultWaitDelay bounds how long a clone waits for git's output once git has
+// exited or ctx has ended. git runs its transport in a helper that inherits
+// stderr, and killing git on cancellation leaves the helper holding the pipe,
+// so without a bound the wait lasts as long as the helper does.
+const defaultWaitDelay = 10 * time.Second
+
+// commandFor returns the constructor that builds req's clone: the caller's
+// Command, or defaultCommand when there is none.
+func commandFor(req Checkout) func(ctx context.Context, name string, arg ...string) *exec.Cmd {
+	if req.Command != nil {
+		return req.Command
+	}
+	return defaultCommand
+}
+
+// defaultCommand builds the clone when the caller supplies no Command.
+func defaultCommand(ctx context.Context, name string, arg ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, arg...) //nolint:gosec // see clone: validated URL, no shell, options terminated
+	cmd.WaitDelay = defaultWaitDelay
+	return cmd
 }
 
 // maxStderrChars bounds how much of git's stderr an error carries.

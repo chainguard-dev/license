@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -243,6 +244,59 @@ func TestRunnerNeverSeesTheCredential(t *testing.T) {
 	}
 	if observed != "clone" {
 		t.Errorf("the hook was told the operation is %q, want %q", observed, "clone")
+	}
+}
+
+// TestCommandBuildsTheClone checks that a caller's constructor builds the clone
+// and is handed only the program and its arguments, never the credential.
+func TestCommandBuildsTheClone(t *testing.T) {
+	stubDNS(t, map[string][]string{"github.com": {"140.82.112.3"}})
+
+	var name string
+	var args []string
+	var built *exec.Cmd
+	_, err := CheckoutRef(t.Context(), Checkout{
+		RepoURL: "https://github.com/x/y",
+		Ref:     "v1.2.3",
+		Token:   staticToken("hunter2"),
+		Command: func(ctx context.Context, n string, a ...string) *exec.Cmd {
+			name, args = n, a
+			built = exec.CommandContext(ctx, n, a...)
+			return built
+		},
+		Run: func(context.Context, string, func() error) error {
+			return errors.New("clone not attempted in a test")
+		},
+	})
+	if err == nil {
+		t.Fatal("CheckoutRef: got nil error, want the stubbed failure")
+	}
+	if name != "git" || !slices.Contains(args, "clone") {
+		t.Fatalf("constructor got %q %q, want git clone", name, args)
+	}
+	// The credential reaches git base64-encoded, as the password of a Basic
+	// authorization header.
+	encoded := base64.StdEncoding.EncodeToString([]byte("x-access-token:hunter2"))
+	if joined := strings.Join(args, " "); strings.Contains(joined, "hunter2") || strings.Contains(joined, encoded) {
+		t.Errorf("the credential is in the constructor's arguments: %q", args)
+	}
+	if !slices.ContainsFunc(built.Env, func(kv string) bool { return strings.Contains(kv, encoded) }) {
+		t.Errorf("the built command's environment does not carry the credential, so the checkout did not use it")
+	}
+}
+
+// TestDefaultCommandBoundsTheWait checks that a checkout with no Command builds
+// its clone with a WaitDelay, so a transport helper that outlives a cancelled
+// git cannot keep the call waiting, and that a caller's Command is used as is.
+func TestDefaultCommandBoundsTheWait(t *testing.T) {
+	cmd := commandFor(Checkout{})(t.Context(), "git", "clone")
+	if cmd.WaitDelay != defaultWaitDelay {
+		t.Errorf("default clone WaitDelay: got = %v, want = %v", cmd.WaitDelay, defaultWaitDelay)
+	}
+
+	own := commandFor(Checkout{Command: exec.CommandContext})(t.Context(), "git", "clone")
+	if own.WaitDelay != 0 {
+		t.Errorf("caller's Command WaitDelay: got = %v, want = 0, the caller's own value", own.WaitDelay)
 	}
 }
 
