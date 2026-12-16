@@ -250,3 +250,55 @@ func TestWithoutGrant(t *testing.T) {
 		t.Error("two different LicenseRefs compared equal")
 	}
 }
+
+// TestFoldSeesTheTree pins that Fold hands the consumer every leaf whole and
+// every operator with its own operands, grouping as Parse groups: rendering
+// the tree back through Fold, with every operator bracketed, shows the
+// structure the parser built.
+func TestFoldSeesTheTree(t *testing.T) {
+	for _, tt := range []struct {
+		expr string
+		want string
+	}{
+		{expr: "MIT", want: "MIT"},
+		{expr: "GPL-2.0-only WITH Classpath-exception-2.0", want: "GPL-2.0-only WITH Classpath-exception-2.0"},
+		{expr: "MIT OR Apache-2.0", want: "[MIT OR Apache-2.0]"},
+		// AND binds tighter than OR.
+		{expr: "MIT OR Apache-2.0 AND BSD-3-Clause", want: "[MIT OR [Apache-2.0 AND BSD-3-Clause]]"},
+		{expr: "(GPL-2.0-only AND LicenseRef-x) OR MIT", want: "[[GPL-2.0-only AND LicenseRef-x] OR MIT]"},
+		{expr: "A AND B AND C", want: "[[A AND B] AND C]"},
+		{expr: "mit or apache-2.0", want: "[mit OR apache-2.0]"},
+	} {
+		e, err := Parse(tt.expr)
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", tt.expr, err)
+		}
+		got := Fold(e, func(id string) string { return id }, func(op, l, r string) string {
+			return "[" + l + " " + op + " " + r + "]"
+		})
+		if got != tt.want {
+			t.Errorf("Fold(%q) = %q, want %q", tt.expr, got, tt.want)
+		}
+	}
+}
+
+// TestFoldAgreesWithSatisfies pins that a boolean Fold is Satisfies, so the
+// two can't drift on which operand an operator reads.
+func TestFoldAgreesWithSatisfies(t *testing.T) {
+	accept := func(id string) bool { return id == "MIT" || id == "Apache-2.0" }
+	for _, expr := range []string{"MIT", "GPL-2.0-only", "MIT AND GPL-2.0-only", "MIT OR GPL-2.0-only", "(MIT OR GPL-2.0-only) AND Apache-2.0", "GPL-2.0-only OR (MIT AND Apache-2.0)"} {
+		e, err := Parse(expr)
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", expr, err)
+		}
+		got := Fold(e, accept, func(op string, l, r bool) bool {
+			if op == OperatorAnd {
+				return l && r
+			}
+			return l || r
+		})
+		if want := e.Satisfies(accept); got != want {
+			t.Errorf("Fold(%q) = %v, Satisfies = %v", expr, got, want)
+		}
+	}
+}

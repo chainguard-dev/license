@@ -103,6 +103,29 @@ func (e Expression) Satisfies(accept func(id string) bool) bool {
 	return e.root.satisfies(accept)
 }
 
+// Fold evaluates the expression bottom-up and returns the result for its root.
+//
+// leaf is called once per identifier, with the whole identifier as Satisfies
+// passes it, WITH exception included. combine is called once per operator,
+// with OperatorAnd or OperatorOr and the results of its two operands, left
+// operand first. A chain such as "A AND B AND C" is two operators.
+//
+// It exists for a consumer whose question has more than two answers, which
+// Satisfies cannot express. It holds no policy: what an identifier yields and
+// how AND and OR combine are the consumer's. A consumer asking a question
+// whose answer depends on operand order must say so, since a chain's grouping
+// is the parser's.
+func Fold[T any](e Expression, leaf func(id string) T, combine func(op string, left, right T) T) T {
+	return fold(&e.root, leaf, combine)
+}
+
+func fold[T any](n *node, leaf func(string) T, combine func(string, T, T) T) T {
+	if n.op == "" {
+		return leaf(n.id)
+	}
+	return combine(n.op, fold(n.left, leaf, combine), fold(n.right, leaf, combine))
+}
+
 // Identifiers returns the identifiers a license expression names.
 //
 // It prefers a parse, and falls back to reading the identifiers out of the
