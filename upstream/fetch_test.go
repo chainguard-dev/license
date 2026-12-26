@@ -14,7 +14,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -262,6 +261,8 @@ func TestArchiveExpansionRetainsOnlyEvidence(t *testing.T) {
 // generated source far past the expansion limit, with the licensing in a few
 // small files. Before filtering, this component could not be read at all.
 func TestArchiveExpansionSurvivesOversizedSource(t *testing.T) {
+	t.Parallel()
+
 	bulk := strings.Repeat("x", MaxExpandedBytes+1)
 	data := makeTarGz(t, "windows-0.56.0", map[string]string{
 		"LICENSE-MIT":       "MIT License ...",
@@ -284,6 +285,8 @@ func TestArchiveExpansionSurvivesOversizedSource(t *testing.T) {
 // highly compressible archive of license-named members cannot expand without
 // end.
 func TestArchiveExpansionStopsAtTheByteLimit(t *testing.T) {
+	t.Parallel()
+
 	half := strings.Repeat("x", MaxExpandedBytes/2+1)
 	files := map[string]string{
 		"LICENSE":       half,
@@ -402,34 +405,40 @@ func TestFetchValidatesRedirects(t *testing.T) {
 // is read as a stream, so reaching the next header means decompressing the one
 // before it whether or not it is kept.
 func TestTarDecompressionIsBounded(t *testing.T) {
+	t.Parallel()
 	// Highly compressible payload under a name nothing retains, so the
-	// expanded-bytes cap never sees it.
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
+	// expanded-bytes cap never sees it. A gzip stream may be several streams
+	// in a row, so one compressed entry is repeated: compressing them all
+	// takes a minute under -race.
+	var entry, end bytes.Buffer
+	gz := gzip.NewWriter(&entry)
 	tw := tar.NewWriter(gz)
 	chunk := bytes.Repeat([]byte("a"), 1<<20)
-	for written := int64(0); written < MaxDecompressedBytes+(1<<20); written += int64(len(chunk)) {
-		if err := tw.WriteHeader(&tar.Header{
-			Name:     fmt.Sprintf("payload-%d.bin", written),
-			Mode:     0o644,
-			Size:     int64(len(chunk)),
-			Typeflag: tar.TypeReg,
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tw.Write(chunk); err != nil {
-			t.Fatal(err)
-		}
+	if err := tw.WriteHeader(&tar.Header{
+		Name:     "payload.bin",
+		Mode:     0o644,
+		Size:     int64(len(chunk)),
+		Typeflag: tar.TypeReg,
+	}); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := tw.Write(chunk); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	gz.Reset(&end)
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if err := gz.Close(); err != nil {
 		t.Fatal(err)
 	}
+	data := append(bytes.Repeat(entry.Bytes(), MaxDecompressedBytes/len(chunk)+1), end.Bytes()...)
 
-	if _, err := tarGzFS(bytes.NewReader(buf.Bytes()), ""); err == nil {
-		t.Error("expanding a tar that decompresses past the limit: got nil error, want it refused")
+	if _, err := tarGzFS(bytes.NewReader(data), ""); err == nil || !strings.Contains(err.Error(), "decompresses to more than") {
+		t.Errorf("expanding a tar that decompresses past the limit: got err = %v, want it refused at the limit", err)
 	}
 }
 

@@ -59,9 +59,9 @@ func heads(pairs ...string) []Notice {
 
 func testClassifier(t *testing.T) Classifier {
 	t.Helper()
-	c, err := NewClassifier()
+	c, err := DefaultClassifier()
 	if err != nil {
-		t.Fatalf("license.NewClassifier: %v", err)
+		t.Fatalf("DefaultClassifier: %v", err)
 	}
 	return c
 }

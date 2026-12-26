@@ -28,7 +28,7 @@ func TestSupplementIsRecognized(t *testing.T) {
 		t.Fatal("Supplement returned nothing; the embedded texts are missing")
 	}
 
-	c, err := NewClassifier()
+	c, err := DefaultClassifier()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestSupplementNormalizesToItself(t *testing.T) {
 // that changed one of them would otherwise change every determination in the
 // fleet with nothing failing.
 func TestClassifyGoldenLicenses(t *testing.T) {
-	c, err := NewClassifier()
+	c, err := DefaultClassifier()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,9 +110,9 @@ func TestClassifyGoldenLicenses(t *testing.T) {
 // an unbounded read lets an untrusted tree naming a huge file LICENSE decide
 // how much memory the caller holds.
 func TestIdentifyBoundsWhatItReads(t *testing.T) {
-	c, err := NewClassifier()
+	c, err := DefaultClassifier()
 	if err != nil {
-		t.Fatalf("NewClassifier: %v", err)
+		t.Fatalf("DefaultClassifier: %v", err)
 	}
 	var read int64
 	fsys := endless{name: "LICENSE", size: 4 * MaxTextBytes, read: &read}
